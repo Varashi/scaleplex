@@ -171,6 +171,12 @@ Token auth via `?X-Plex-Token=…` query param (header form works too).
   loop should still match by prefix (`scaleplex-corpus-gen-`) rather
   than exact title to survive timing races where the optimize was
   already dispatched + dequeued before our list call.
+- **The worker corpus is shared with unrelated PMS activity.** Library
+  scans, audio loudness analysis and real playback also go through the
+  transcoder, so their captures land in the same directory during a
+  cell. `smoke` and `sweep` only accept captures whose argv reads the
+  cell's source file (`-i <path>`); others are skipped and logged as
+  "ignored N unrelated capture(s)".
 - **HEVC pref nuance**: `TranscoderHEVCEncodingMode` gates standard
   transcoding's HEVC encoder choice; **Optimize jobs ignore it and
   consult `TranscoderHEVCOptimize` separately**. A pref matrix that

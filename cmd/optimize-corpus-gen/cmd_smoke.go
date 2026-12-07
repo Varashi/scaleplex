@@ -193,7 +193,10 @@ func runSmoke() {
 	}
 
 	log.Printf("waiting up to %s for capture", *captureTimeout)
-	fresh, err := w.WaitForNew(*captureTimeout)
+	fresh, err := w.WaitForNewMatching(*captureTimeout, capture.InputIs(srcPath))
+	if w.Ignored > 0 {
+		log.Printf("ignored %d unrelated capture(s) (input is not %s)", w.Ignored, srcPath)
+	}
 	if err != nil {
 		fatalf("wait: %v", err)
 	}

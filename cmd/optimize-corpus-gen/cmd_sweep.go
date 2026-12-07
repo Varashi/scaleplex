@@ -248,7 +248,11 @@ func runCell(c *plex.Client, prober *source.Prober, w *capture.Watcher,
 		}
 		return matrix.CellResult{Status: "error", Error: fmt.Sprintf("trigger: %v", err)}
 	}
-	fresh, err := w.WaitForNew(timeout)
+	ignoredBefore := w.Ignored
+	fresh, err := w.WaitForNewMatching(timeout, capture.InputIs(cell.SourcePath))
+	if n := w.Ignored - ignoredBefore; n > 0 {
+		log.Printf("  · ignored %d unrelated capture(s) (input is not %s)", n, cell.SourcePath)
+	}
 	if err != nil {
 		return matrix.CellResult{Status: "error", Error: fmt.Sprintf("wait: %v", err)}
 	}
