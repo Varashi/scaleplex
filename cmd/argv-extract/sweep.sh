@@ -52,13 +52,21 @@ sweep_ns() {
   pod="$(kubectl -n "$ns" get pod -l app.kubernetes.io/controller=worker \
     -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   [ -z "$pod" ] && { echo "→ $ns: no worker pod, skipping"; return; }
-  dir="$(kubectl -n "$ns" exec "$pod" -- \
-    sh -c 'printf %s "${WORKER_ARGV_CORPUS_DIR:-/transcode/_argv-corpus}"')"
+  if ! dir="$(kubectl -n "$ns" exec "$pod" -- \
+    sh -c 'printf %s "${WORKER_ARGV_CORPUS_DIR:-/transcode/_argv-corpus}"')" \
+    || [ -z "$dir" ]; then
+    echo "→ $ns: could not read the corpus dir from $pod, skipping"
+    return
+  fi
   echo "→ sweeping $ns corpus $dir via $pod"
   mkdir -p "$TMP/$ns/corpus"
   kubectl -n "$ns" exec "$pod" -- sh -c \
-    'cd "$1" && find . -maxdepth 1 -name "*.json" -print0 | tar cf - --null -T -' \
+    'cd "$1" && find . -maxdepth 1 -type f -name "*.json" -print0 | tar cf - --null -T -' \
     _ "$dir" 2>/dev/null | tar xf - -C "$TMP/$ns/corpus" 2>/dev/null || true
+  if [ -z "$(ls -A "$TMP/$ns/corpus")" ]; then
+    echo "→ $ns: WARN no captures copied from $dir"
+    return
+  fi
   SWEEP_ARGS+=(-sweep "$TMP/$ns/corpus")
 }
 

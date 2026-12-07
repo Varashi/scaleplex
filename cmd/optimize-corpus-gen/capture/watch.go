@@ -287,18 +287,18 @@ func (w *Watcher) materialize(basenames []string, accept Accept) ([]string, erro
 	out := make([]string, 0, len(basenames))
 	for _, name := range basenames {
 		localPath := filepath.Join(w.localDir, name)
-		// Skip if we've already materialized this file (e.g. on a
-		// previous tick of the same WaitForNew call — current logic
-		// returns on first hit, so this is a defensive idempotency).
+		// Reuse a copy already materialized by an earlier wait instead
+		// of re-fetching it; it still goes through accept, since that
+		// wait may have been for a different input.
+		cached := false
 		if w.invoker != nil {
 			if _, err := os.Stat(localPath); err == nil {
-				out = append(out, localPath)
-				continue
+				cached = true
 			}
 		}
 		var body []byte
 		var err error
-		if w.invoker == nil {
+		if w.invoker == nil || cached {
 			if accept != nil {
 				body, err = os.ReadFile(localPath)
 			}
@@ -313,7 +313,7 @@ func (w *Watcher) materialize(basenames []string, accept Accept) ([]string, erro
 			w.Ignored++
 			continue
 		}
-		if w.invoker != nil {
+		if w.invoker != nil && !cached {
 			if err := os.WriteFile(localPath, body, 0o644); err != nil {
 				return nil, fmt.Errorf("write sink %s: %w", localPath, err)
 			}
