@@ -20,6 +20,7 @@
 package capture
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,6 +53,9 @@ type Watcher struct {
 	// the worker pod, remoteDir is the path inside the pod.
 	invoker   []string
 	remoteDir string
+	// Ignored counts new captures rejected by an Accept filter
+	// (cumulative). They join the baseline so they are never re-read.
+	Ignored int
 
 	// baseline is the set of capture basenames present at Snapshot time.
 	baseline map[string]struct{}
@@ -66,13 +70,47 @@ func NewLocalWatcher(dir string) (*Watcher, error) {
 	return &Watcher{localDir: dir}, nil
 }
 
+// DefaultWorkerCorpusDir mirrors the worker's fallback when
+// WORKER_ARGV_CORPUS_DIR is unset (worker/agent persistArgvCapture).
+const DefaultWorkerCorpusDir = "/transcode/_argv-corpus"
+
+// ResolveRemoteCorpusDir asks the worker pod behind invokerCmd where it
+// writes captures: its WORKER_ARGV_CORPUS_DIR, or the worker default.
+// kubectl exec inherits the container env, so this tracks whatever the
+// deployment configured instead of a path hard-coded here.
+func ResolveRemoteCorpusDir(invokerCmd string) (string, error) {
+	invoker := strings.Fields(invokerCmd)
+	if len(invoker) == 0 {
+		return "", fmt.Errorf("ResolveRemoteCorpusDir: invokerCmd required")
+	}
+	args := append(append([]string{}, invoker[1:]...),
+		"sh", "-c", `printf %s "${WORKER_ARGV_CORPUS_DIR:-`+DefaultWorkerCorpusDir+`}"`)
+	out, err := exec.Command(invoker[0], args...).Output()
+	if err != nil {
+		return "", fmt.Errorf("resolve remote corpus dir: %w", err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", fmt.Errorf("resolve remote corpus dir: empty result")
+	}
+	return dir, nil
+}
+
 // NewRemoteWatcher returns a Watcher that lists / reads the corpus via
 // invokerCmd (split on whitespace, e.g. "kubectl exec -n plex-test <pod> --").
-// remoteDir is the corpus path inside the pod; sinkDir is where captures
-// are copied to locally (so sidecars + captures live together).
+// remoteDir is the corpus path inside the pod; empty means "ask the pod"
+// (ResolveRemoteCorpusDir). sinkDir is where captures are copied to
+// locally (so sidecars + captures live together).
 func NewRemoteWatcher(invokerCmd, remoteDir, sinkDir string) (*Watcher, error) {
-	if invokerCmd == "" || remoteDir == "" {
-		return nil, fmt.Errorf("NewRemoteWatcher: invokerCmd and remoteDir required")
+	if invokerCmd == "" {
+		return nil, fmt.Errorf("NewRemoteWatcher: invokerCmd required")
+	}
+	if remoteDir == "" {
+		dir, err := ResolveRemoteCorpusDir(invokerCmd)
+		if err != nil {
+			return nil, err
+		}
+		remoteDir = dir
 	}
 	if sinkDir == "" {
 		return nil, fmt.Errorf("NewRemoteWatcher: sinkDir required (where remote captures get copied)")
@@ -105,14 +143,47 @@ func (w *Watcher) Snapshot() error {
 	return nil
 }
 
+// Accept decides whether a new capture belongs to the caller, given
+// the capture file's raw JSON. Rejected captures are left in place.
+type Accept func(body []byte) bool
+
+// InputIs accepts captures whose argv reads path as an input
+// (`-i <path>`). The worker's corpus also receives captures from
+// unrelated PMS activity — library scans, loudness analysis, real
+// playback — which would otherwise be filed under the current cell.
+func InputIs(path string) Accept {
+	return func(body []byte) bool {
+		var c struct {
+			Argv []string `json:"argv"`
+		}
+		if json.Unmarshal(body, &c) != nil {
+			return false
+		}
+		for i := 0; i+1 < len(c.Argv); i++ {
+			if c.Argv[i] == "-i" && c.Argv[i+1] == path {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // WaitForNew polls the dir until at least one new *.json basename
-// appears (relative to the last Snapshot), or timeout elapses. Returns
-// LOCAL paths — in remote mode, new captures are copied into localDir
-// before being returned.
+// appears (relative to the last Snapshot), or timeout elapses. Every
+// new capture is accepted; see WaitForNewMatching to filter.
+func (w *Watcher) WaitForNew(timeout time.Duration) ([]string, error) {
+	return w.WaitForNewMatching(timeout, nil)
+}
+
+// WaitForNewMatching is WaitForNew with a filter: only captures for
+// which accept returns true are returned (nil accepts all). Rejected
+// captures are added to the baseline and counted in Ignored, and in
+// remote mode are not copied into the sink. Returns LOCAL paths — in
+// remote mode, accepted captures are copied into localDir first.
 //
 // Poll interval is 1500 ms in remote mode (kubectl exec is slow,
 // hammering it is rude), 500 ms in local mode.
-func (w *Watcher) WaitForNew(timeout time.Duration) ([]string, error) {
+func (w *Watcher) WaitForNewMatching(timeout time.Duration, accept Accept) ([]string, error) {
 	if w.baseline == nil {
 		return nil, fmt.Errorf("WaitForNew called without Snapshot")
 	}
@@ -135,19 +206,21 @@ func (w *Watcher) WaitForNew(timeout time.Duration) ([]string, error) {
 			}
 		}
 		if len(fresh) > 0 {
-			localPaths, err := w.materialize(fresh)
+			localPaths, err := w.materialize(fresh, accept)
 			if err != nil {
 				return nil, err
 			}
-			// Sort by mtime ascending so the caller can tag captures in
-			// the order PMS spawned them (multi-output cells produce
-			// several captures; first one is the main video transcode).
-			sort.Slice(localPaths, func(i, j int) bool {
-				si, _ := os.Stat(localPaths[i])
-				sj, _ := os.Stat(localPaths[j])
-				return si.ModTime().Before(sj.ModTime())
-			})
-			return localPaths, nil
+			if len(localPaths) > 0 {
+				// Sort by mtime ascending so the caller can tag captures in
+				// the order PMS spawned them (multi-output cells produce
+				// several captures; first one is the main video transcode).
+				sort.Slice(localPaths, func(i, j int) bool {
+					si, _ := os.Stat(localPaths[i])
+					sj, _ := os.Stat(localPaths[j])
+					return si.ModTime().Before(sj.ModTime())
+				})
+				return localPaths, nil
+			}
 		}
 		if time.Now().After(deadline) {
 			return nil, nil
@@ -210,27 +283,40 @@ func (w *Watcher) listRemote() ([]string, error) {
 // materialize ensures each basename has a local file at localDir/<name>.
 // In local mode that's a no-op (already local). In remote mode it cats
 // the file out of the pod and writes it to the sink.
-func (w *Watcher) materialize(basenames []string) ([]string, error) {
+func (w *Watcher) materialize(basenames []string, accept Accept) ([]string, error) {
 	out := make([]string, 0, len(basenames))
 	for _, name := range basenames {
 		localPath := filepath.Join(w.localDir, name)
-		if w.invoker == nil {
-			out = append(out, localPath)
-			continue
+		// Reuse a copy already materialized by an earlier wait instead
+		// of re-fetching it; it still goes through accept, since that
+		// wait may have been for a different input.
+		cached := false
+		if w.invoker != nil {
+			if _, err := os.Stat(localPath); err == nil {
+				cached = true
+			}
 		}
-		// Skip if we've already materialized this file (e.g. on a
-		// previous tick of the same WaitForNew call — current logic
-		// returns on first hit, so this is a defensive idempotency).
-		if _, err := os.Stat(localPath); err == nil {
-			out = append(out, localPath)
-			continue
+		var body []byte
+		var err error
+		if w.invoker == nil || cached {
+			if accept != nil {
+				body, err = os.ReadFile(localPath)
+			}
+		} else {
+			body, err = w.catRemote(name)
 		}
-		body, err := w.catRemote(name)
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(localPath, body, 0o644); err != nil {
-			return nil, fmt.Errorf("write sink %s: %w", localPath, err)
+		if accept != nil && !accept(body) {
+			w.baseline[name] = struct{}{}
+			w.Ignored++
+			continue
+		}
+		if w.invoker != nil && !cached {
+			if err := os.WriteFile(localPath, body, 0o644); err != nil {
+				return nil, fmt.Errorf("write sink %s: %w", localPath, err)
+			}
 		}
 		out = append(out, localPath)
 	}

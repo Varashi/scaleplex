@@ -27,7 +27,7 @@ func runSweep() {
 	sectionTitle := fs.String("source-section", "scaleplex-test-corpus", "Library section holding the synth clips")
 	corpusDir := fs.String("corpus-dir", os.Getenv("HOME")+"/scaleplex-corpus/optimize-sweep", "Local dir for captures + sidecars + manifest")
 	corpusExec := fs.String("corpus-exec", "", "Wrapper command to access remote corpus (e.g. 'kubectl exec -n plex-test POD --')")
-	corpusRemoteDir := fs.String("corpus-remote-dir", "/transcode/_argv-corpus", "Remote corpus dir inside the pod")
+	corpusRemoteDir := fs.String("corpus-remote-dir", "", "Remote corpus dir inside the worker pod (empty = ask the pod: $WORKER_ARGV_CORPUS_DIR, else "+capture.DefaultWorkerCorpusDir+")")
 	ffprobeExec := fs.String("ffprobe-exec", "", "Wrapper command for ffprobe")
 	var pathTranslate pathTranslateFlag
 	fs.Var(&pathTranslate, "path-translate", "Path rewrite rule FROM=TO for ffprobe")
@@ -248,7 +248,11 @@ func runCell(c *plex.Client, prober *source.Prober, w *capture.Watcher,
 		}
 		return matrix.CellResult{Status: "error", Error: fmt.Sprintf("trigger: %v", err)}
 	}
-	fresh, err := w.WaitForNew(timeout)
+	ignoredBefore := w.Ignored
+	fresh, err := w.WaitForNewMatching(timeout, capture.InputIs(cell.SourcePath))
+	if n := w.Ignored - ignoredBefore; n > 0 {
+		log.Printf("  · ignored %d unrelated capture(s) (input is not %s)", n, cell.SourcePath)
+	}
 	if err != nil {
 		return matrix.CellResult{Status: "error", Error: fmt.Sprintf("wait: %v", err)}
 	}
