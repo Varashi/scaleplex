@@ -38,7 +38,7 @@ source ~/.config/plex.env   # PLEX_TOKEN, PLEX_TEST_URL, PLEX_URL
 
 POD_FFMPEG="kubectl exec -n media-toolkit $(k get pod -n media-toolkit -o name | head -1 | cut -d/ -f2) -- ffmpeg"
 POD_FFPROBE="kubectl exec -n media-toolkit $(k get pod -n media-toolkit -o name | head -1 | cut -d/ -f2) -- ffprobe"
-POD_WORKER="kubectl exec -n plex-test $(k get pod -n plex-test -l app.kubernetes.io/name=scaleplex-worker -o name | head -1 | cut -d/ -f2) --"
+POD_WORKER="kubectl exec -n plex-test $(k get pod -n plex-test -l app.kubernetes.io/controller=worker -o name | head -1 | cut -d/ -f2) --"
 
 # 1. Synthesize the 19-clip source matrix into the NFS-shared dir.
 #    ~3 min first run; sub-second on re-runs (all skipped).
@@ -60,6 +60,9 @@ optimize-corpus-gen sweep \
     -ffprobe-exec "$POD_FFPROBE" -path-translate "/media=/mnt/media/media" \
     -corpus-exec "$POD_WORKER" \
     -corpus-dir ~/scaleplex-corpus/optimize-sweep
+#    The remote corpus dir is read from the worker pod's
+#    $WORKER_ARGV_CORPUS_DIR (fallback /transcode/_argv-corpus);
+#    override with -corpus-remote-dir if needed.
 
 # 4. Analyze: cluster captures by argv-shape fingerprint.
 optimize-corpus-gen analyze -corpus-dir ~/scaleplex-corpus/optimize-sweep
@@ -95,9 +98,9 @@ the `analyze` subcommand counts the actual distinct shapes.
 
 ## Output
 
-For each capture the worker writes (e.g.
-`/transcode/_argv-corpus/<basename>.json`), the generator writes a
-sidecar in `-corpus-dir`:
+For each capture the worker writes (`<basename>.json` in the worker's
+`$WORKER_ARGV_CORPUS_DIR`), the generator copies it into `-corpus-dir`
+and writes a sidecar next to it:
 
 ```
 ~/scaleplex-corpus/optimize-gen/

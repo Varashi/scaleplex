@@ -26,7 +26,7 @@ func runSmoke() {
 	sourceRating := fs.String("source-rating-key", "", "Specific item ratingKey (overrides 'first item')")
 	corpusDir := fs.String("corpus-dir", os.Getenv("HOME")+"/scaleplex-corpus", "Local corpus dir (mode=local) OR sink dir (mode=remote)")
 	corpusExec := fs.String("corpus-exec", "", "Wrapper command to access remote corpus (e.g. 'kubectl exec -n plex-test POD --')")
-	corpusRemoteDir := fs.String("corpus-remote-dir", "/transcode/_argv-corpus", "Remote corpus dir inside the pod")
+	corpusRemoteDir := fs.String("corpus-remote-dir", "", "Remote corpus dir inside the worker pod (empty = ask the pod: $WORKER_ARGV_CORPUS_DIR, else "+capture.DefaultWorkerCorpusDir+")")
 	targetTagFlag := fs.Int("target-tag", 0, "Optimize target tagID (0 = first listed)")
 	dryRun := fs.Bool("dry-run", false, "Skip Optimize trigger; just probe + list + snapshot")
 	captureTimeout := fs.Duration("capture-timeout", 60*time.Second, "How long to wait for worker capture after trigger")

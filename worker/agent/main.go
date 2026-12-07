@@ -452,9 +452,10 @@ func handleTask(w http.ResponseWriter, r *http.Request) {
 		// keep logs clean; set WORKER_DUMP_ARGV=1 on the worker pod or
 		// DaemonSet env when investigating. Logs to stderr AND, when
 		// the dir exists / can be created, writes a JSON capture under
-		// $WORKER_ARGV_CORPUS_DIR (default /transcode/_argv-corpus,
-		// shared NFS so it survives pod restarts and is reachable from
-		// outside the cluster). Idempotent on session_id. Must match
+		// $WORKER_ARGV_CORPUS_DIR (default /transcode/_argv-corpus;
+		// prefer a dedicated shared volume, see docs/TUNING.md, so it
+		// survives pod restarts without slowing PMS startup).
+		// Idempotent on session_id. Must match
 		// the outcome-stamp gate below — `== "1"`, so WORKER_DUMP_ARGV=0
 		// genuinely disables it.
 		if os.Getenv("WORKER_DUMP_ARGV") == "1" {
@@ -907,8 +908,9 @@ func extractPlexSessionToken(cwd string) (token, uuid string, ok bool) {
 }
 
 // persistArgvCapture writes a JSON capture of the PMS argv to the
-// shared corpus dir (default /transcode/_argv-corpus on NFS). Survives
-// pod restarts, accessible from anywhere the NFS is mounted. The
+// shared corpus dir ($WORKER_ARGV_CORPUS_DIR, default
+// /transcode/_argv-corpus). Survives pod restarts, accessible from
+// anywhere the share is mounted. The
 // captures feed cmd/argv-extract for pattern recognition and seed
 // rewriter test fixtures. Best-effort — failures are logged but never
 // fail the session.

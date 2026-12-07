@@ -712,7 +712,8 @@ documented above and a few "must-NOT-touch" guards:
 
 ## Replay regression set
 
-The argv corpus on shared NFS at `/transcode/_argv-corpus` is the
+The argv corpus the workers write to `$WORKER_ARGV_CORPUS_DIR` (shared
+storage; default `/transcode/_argv-corpus`) is the
 canonical input for `worker/agent/replay_test.go` (build-tagged
 `replay`). Each entry stores `{argv, env, client, outcome}` — the
 client identification (Plex Product / Device / Platform / Version /

@@ -185,7 +185,9 @@ then SIGKILL), then starts the new one. Avoids the
 two-transcoders-on-one-GPU contention clusterplex saw.
 
 **Argv corpus capture (gated by `WORKER_DUMP_ARGV=1`):** every task
-spawn writes `<session_id>.json` to `/transcode/_argv-corpus` with
+spawn writes `<session_id>.json` to `$WORKER_ARGV_CORPUS_DIR` (default
+`/transcode/_argv-corpus`; see [TUNING.md](TUNING.md) for why a
+dedicated volume is better) with
 `{argv, env, client, ...}` then merges `outcome` (exit_status, signal,
 duration_ms, segments_created, stderr_tail, ended_at) post-spawn via
 atomic tmp+rename. Client identification is extracted from the

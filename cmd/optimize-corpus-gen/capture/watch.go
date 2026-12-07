@@ -66,13 +66,47 @@ func NewLocalWatcher(dir string) (*Watcher, error) {
 	return &Watcher{localDir: dir}, nil
 }
 
+// DefaultWorkerCorpusDir mirrors the worker's fallback when
+// WORKER_ARGV_CORPUS_DIR is unset (worker/agent persistArgvCapture).
+const DefaultWorkerCorpusDir = "/transcode/_argv-corpus"
+
+// ResolveRemoteCorpusDir asks the worker pod behind invokerCmd where it
+// writes captures: its WORKER_ARGV_CORPUS_DIR, or the worker default.
+// kubectl exec inherits the container env, so this tracks whatever the
+// deployment configured instead of a path hard-coded here.
+func ResolveRemoteCorpusDir(invokerCmd string) (string, error) {
+	invoker := strings.Fields(invokerCmd)
+	if len(invoker) == 0 {
+		return "", fmt.Errorf("ResolveRemoteCorpusDir: invokerCmd required")
+	}
+	args := append(append([]string{}, invoker[1:]...),
+		"sh", "-c", `printf %s "${WORKER_ARGV_CORPUS_DIR:-`+DefaultWorkerCorpusDir+`}"`)
+	out, err := exec.Command(invoker[0], args...).Output()
+	if err != nil {
+		return "", fmt.Errorf("resolve remote corpus dir: %w", err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", fmt.Errorf("resolve remote corpus dir: empty result")
+	}
+	return dir, nil
+}
+
 // NewRemoteWatcher returns a Watcher that lists / reads the corpus via
 // invokerCmd (split on whitespace, e.g. "kubectl exec -n plex-test <pod> --").
-// remoteDir is the corpus path inside the pod; sinkDir is where captures
-// are copied to locally (so sidecars + captures live together).
+// remoteDir is the corpus path inside the pod; empty means "ask the pod"
+// (ResolveRemoteCorpusDir). sinkDir is where captures are copied to
+// locally (so sidecars + captures live together).
 func NewRemoteWatcher(invokerCmd, remoteDir, sinkDir string) (*Watcher, error) {
-	if invokerCmd == "" || remoteDir == "" {
-		return nil, fmt.Errorf("NewRemoteWatcher: invokerCmd and remoteDir required")
+	if invokerCmd == "" {
+		return nil, fmt.Errorf("NewRemoteWatcher: invokerCmd required")
+	}
+	if remoteDir == "" {
+		dir, err := ResolveRemoteCorpusDir(invokerCmd)
+		if err != nil {
+			return nil, err
+		}
+		remoteDir = dir
 	}
 	if sinkDir == "" {
 		return nil, fmt.Errorf("NewRemoteWatcher: sinkDir required (where remote captures get copied)")
