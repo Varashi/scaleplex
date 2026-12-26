@@ -18,19 +18,12 @@ this is the "now I want to add a second GPU box" recipe.
 > subnet if you need either. Cross-site / WAN exposure is not
 > supported by this deployment.
 
-> **Host sysctl — GPU-busy load telemetry.** On each worker host,
-> drop `kernel.perf_event_paranoid` to `0` so the worker's
-> `CAP_PERFMON` can read the i915 PMU. Without it, the orchestrator
-> still load-balances (on session count), but the per-engine
-> GPU-busy% telemetry is unavailable. Distros default to a higher
-> value (Ubuntu 24.04: 4) which blocks PMU even with the capability:
->
-> ```bash
-> echo "kernel.perf_event_paranoid=0" > /etc/sysctl.d/99-scaleplex.conf
-> sysctl --system
-> ```
->
-> Skip this only if you'd rather not relax perf access on the host.
+> **Optional Intel GPU load telemetry.** Workers start and encode
+> without `PERFMON`. For i915 PMU counters, try adding `PERFMON` to the
+> worker first. Access also depends on the host kernel and container
+> security policy. Lowering `kernel.perf_event_paranoid` relaxes perf
+> access across the host. If no GPU load reading is available, the
+> orchestrator can still route by session count.
 
 ## Topology
 
@@ -114,10 +107,10 @@ Notes:
   Pass them **numerically** — `--group-add render` fails (`unable to
   find group render`): the image's render group is named `render2`
   (gid 568), not `render`.
-- **`--cap-add PERFMON`** lets the worker read the GPU PMU for load
-  telemetry. The agent binary is `setcap cap_perfmon=ep`; on some
-  runtimes a missing cap surfaces as a `tini: exec … Operation not
-  permitted` boot loop, so include it if the container won't start.
+- **`--cap-add PERFMON`** is optional for Intel GPU load telemetry.
+  Workers can start and accept jobs without it. With
+  `no-new-privileges`, the non-root agent can't gain `PERFMON` from its
+  file capability.
 
 ### NVIDIA variant (incl. WSL)
 
@@ -129,7 +122,7 @@ picks the NVENC dialect (pin with `WORKER_BACKEND=nvenc` if you prefer).
 docker run -d --name scaleplex-worker --restart unless-stopped \
   --gpus all \
   -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=video,compute,utility \
-  --user 1000:100 --group-add 44 --group-add 568 --cap-add PERFMON \
+  --user 1000:100 --group-add 44 --group-add 568 \
   -v /srv/media:/media:ro -v /srv/transcode:/transcode \
   -p 3501:3501 \
   -e SCALEPLEX_ORCHESTRATOR_URL=http://host-a.lan:3500 \

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // writeBusy creates a fake "engine/<name>/busy" file with the given
@@ -101,6 +103,37 @@ func TestEngineSampler_NoEngines(t *testing.T) {
 	}
 	if s.numEngines() != 0 {
 		t.Fatalf("numEngines %d want 0", s.numEngines())
+	}
+}
+
+func TestMarkPerfmonEffective(t *testing.T) {
+	// CAP_PERFMON is Linux capability 38 (bit 6 of the second word).
+	tests := []struct {
+		name      string
+		permitted uint32
+		effective uint32
+		want      uint32
+		changed   bool
+	}{
+		{"enable permitted bit", 0x41, 0x01, 0x41, true},
+		{"unavailable", 0x01, 0x01, 0x01, false},
+		{"already enabled", 0x41, 0x41, 0x41, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lower := unix.CapUserData{Effective: 0x01, Permitted: 0x03, Inheritable: 0x02}
+			data := [2]unix.CapUserData{
+				lower,
+				{Effective: tt.effective, Permitted: tt.permitted, Inheritable: 0x01},
+			}
+			want := [2]unix.CapUserData{
+				lower,
+				{Effective: tt.want, Permitted: tt.permitted, Inheritable: 0x01},
+			}
+			if changed := markPerfmonEffective(&data); changed != tt.changed || data != want {
+				t.Fatalf("markPerfmonEffective() = %v, data = %+v; want %v, %+v", changed, data, tt.changed, want)
+			}
+		})
 	}
 }
 

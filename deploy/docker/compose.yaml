@@ -116,9 +116,8 @@ services:
     group_add:
       - "44"
       - "568"
-    # Optional: GPU-busy% load telemetry needs CAP_PERFMON to read the
-    # i915 PMU. Without it, orchestrator load-balances on session
-    # count alone, which is fine for most single-GPU setups.
+    # Optional for Intel i915 PMU load telemetry. The worker can start
+    # and encode without it.
     # cap_add:
     #   - PERFMON
     volumes:

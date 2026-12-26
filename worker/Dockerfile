@@ -92,18 +92,12 @@ RUN groupadd -g 568 render2 || true && \
 
 COPY --from=agent-build /out/scaleplex-agent /usr/local/bin/scaleplex-agent
 
-# File-capability so the agent can perf_event_open() the i915 PMU even
-# when running as uid 1000. K8s `capabilities.add` alone only seeds the
-# container's bounding set; Linux drops effective caps on exec for
-# non-root processes unless the binary carries cap bits via setcap.
-# `cap_perfmon=ep` promotes them on exec — strictly narrower than the
-# legacy SYS_ADMIN that the kernel split out in 5.8. Older Intel iGPU
-# workers don't need this (sysfs reader path); harmless if unused.
-# The pod manifest also adds PERFMON to the container's bounding set so
-# the file cap actually has somewhere to land.
+# The permitted file capability lets the non-root agent open i915 PMU
+# events when the runtime grants PERFMON. Leaving the effective bit
+# unset lets the agent start when the bounding set excludes it.
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libcap2-bin && \
-    setcap cap_perfmon=ep /usr/local/bin/scaleplex-agent && \
+    setcap cap_perfmon=p /usr/local/bin/scaleplex-agent && \
     apt-get purge -y --auto-remove libcap2-bin && \
     rm -rf /var/lib/apt/lists/*
 
@@ -167,9 +161,7 @@ RUN rm -rf /var/cache/fontconfig/* /home/ubuntu/.cache/fontconfig && \
 # Default to the unprivileged uid 1000 (#68). Prod overrides this anyway
 # (k8s `runAsUser: 1000`, compose `user: "1000:100"`), so this is defense-in-
 # depth for external/ad-hoc invocations (`docker run ghcr.io/varashi/...`).
-# The agent binary carries cap_perfmon=ep via setcap so the i915 PMU reader
-# (Intel) still works for uid 1000; render2 (gid 568) + video group memberships
-# carry /dev/dri/renderD* access; nvidia-container-toolkit handles /dev/nvidia*
-# perms via CDI device specs.
+# render2 (gid 568) and video group memberships carry /dev/dri/renderD*
+# access; nvidia-container-toolkit handles /dev/nvidia* perms via CDI.
 USER scaleplex
 ENTRYPOINT ["/usr/bin/tini","--","/usr/local/bin/scaleplex-agent"]
