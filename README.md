@@ -281,26 +281,19 @@ segments exactly where the PMS serves them.
 
 #### Namespace topology — pick one
 
-The worker wants `CAP_PERFMON` to read the i915 hardware PMU for
-GPU-busy load telemetry (needed on GPUs with no sysfs busy file, e.g.
-Intel Arc). `PERFMON` is on Pod Security Admission's `privileged`-only
-allowlist. That forces a choice:
+- **In the PMS namespace.** The worker can reuse the PMS's exact
+  `/transcode` and `/media` volume definitions.
+- **In a dedicated `scaleplex` namespace.** Configure the workers to
+  mount the same `/transcode` and `/media` exports as PMS.
 
-- **A — fold into the PMS namespace.** Run the worker + orchestrator in
-  the same namespace as your PMS. Simplest — the worker reuses the PMS's
-  exact `/transcode` + `/media` volume definitions, so the paths cannot
-  drift. Cost: that namespace must be PSA `privileged`. Fine for a
-  single-operator cluster where you control every manifest.
-- **B — dedicated `scaleplex` namespace.** Keeps your PMS namespace at
-  PSA `baseline`; only the `scaleplex` namespace is `privileged`. You
-  must configure the worker fleet to mount the **same** `/transcode` NFS
-  export the PMS uses.
-
-Either way the worker carries `cap_perfmon=ep` as a file capability so
-only the agent binary gets the bits, not the whole container. If you'd
-rather keep every namespace at `baseline`, drop the `PERFMON` capability
-entirely — the worker falls back cleanly and the orchestrator
-load-balances on session count instead of GPU-busy %.
+`CAP_PERFMON` is optional for i915 GPU load telemetry, such as Intel Arc
+workers without sysfs busy counters. Workers start without it and the
+orchestrator can route by session count when no GPU load reading is
+available. Kubernetes Pod Security Admission allows `PERFMON` under the
+Privileged policy. To gain it from the agent's file capability, the
+container must also allow privilege escalation. A dedicated worker
+namespace keeps that exception separate from PMS. See
+[operational caveats](docs/RESILIENCE.md#operational-caveats).
 
 **Rollback** — remove the `DOCKER_MODS` env from the PMS container. The
 shim's cont-init script restores `Plex Transcoder.real` on next PMS
@@ -312,7 +305,7 @@ removed independently; they are inert without the shim feeding them.
 HelmRelease — homelab-familiar, and it keeps storage / networking /
 scheduling fully in the operator's hands. A reference `values.yaml`
 fragment carrying the scaleplex-structural pieces (worker DaemonSet
-shape, headless discovery Service, PERFMON cap) is the planned
+shape and headless discovery Service) is the planned
 distribution artifact; a dedicated first-party chart is a possible
 follow-up if the reference proves clumsy. The `charts/scaleplex/`
 directory is a placeholder.

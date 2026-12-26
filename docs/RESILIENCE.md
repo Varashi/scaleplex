@@ -108,11 +108,10 @@ Two readers, auto-detected at startup:
   capabilities required.
 - **PMU** — `perf_event_open(2)` against
   `/sys/bus/event_source/devices/i915_*`. Used on Arc + recent kernels
-  that dropped the sysfs busy file. Requires `CAP_PERFMON`; the
-  Dockerfile applies `setcap cap_perfmon=ep` to the agent so the cap
-  lands on a uid-1000 process. Pod manifest must allow PERFMON in the
-  bounding set (PSA `privileged` namespace label) and
-  `allowPrivilegeEscalation: true` (no_new_privs would block file caps).
+  that dropped the sysfs busy file. For deployments using `CAP_PERFMON`,
+  the Dockerfile gives the agent a permitted-only file capability. The
+  agent enables it on the thread that opens the events, if granted by
+  the runtime. Workers can start when the capability is unavailable.
 
 `detectReader()` tries sysfs first; falls back to PMU; falls back to
 `none` (gpu_load=0, no regression vs pre-Phase-3 routing).
@@ -258,12 +257,14 @@ the auto-rebalancer on top.
 
 ## Operational caveats
 
-- **PSA bump for the worker namespace**: `pod-security.kubernetes.io/enforce`
-  must be `privileged` so PERFMON can be granted.
-- **`allowPrivilegeEscalation: true`** on the worker container — file
-  capabilities don't land if `no_new_privs` is set.
-- **Sysfs reader requires no caps**; the privileged-bump only matters
-  on Arc / recent-kernel hardware that needs the PMU path.
+- **Intel PMU telemetry on Kubernetes.** To use the agent's file
+  capability, add `PERFMON` to the worker container's `capabilities.add`
+  and leave `allowPrivilegeEscalation` unset or `true`. Setting it to
+  `false` prevents the agent from gaining the capability on exec. Pod
+  Security Admission rejects `PERFMON` under Baseline and Restricted
+  enforcement. If your namespace enforces either policy, omit `PERFMON`.
+  The worker can start without it.
+- **Sysfs telemetry and encoding require no PERFMON.**
 - **Recovery doesn't re-establish progress reporters from scratch** —
   the new worker starts its own (it's the worker's `progress_report.go`
   goroutine), and PMS sees the same `progressurl` it always saw.

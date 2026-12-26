@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,6 +131,61 @@ func newPMUReader() (*pmuReader, error) {
 	if len(devs) == 0 {
 		return nil, errors.New("no i915 PMU devices")
 	}
+
+	type result struct {
+		reader *pmuReader
+		err    error
+	}
+	results := make(chan result)
+	go func() {
+		runtime.LockOSThread()
+		if !enablePermittedPerfmon() {
+			defer runtime.UnlockOSThread()
+		}
+		// If PERFMON was enabled, exiting with the lock held retires
+		// (or parks, for the main thread) this thread so no unrelated
+		// goroutine uses the capability.
+		// The event descriptors remain open for the sampler.
+		reader, err := openPMUEvents(devs)
+		results <- result{reader, err}
+	}()
+	res := <-results
+	return res.reader, res.err
+}
+
+// enablePermittedPerfmon reports whether it changed this thread's effective
+// capability set. Call only on a dedicated locked OS thread.
+func enablePermittedPerfmon() bool {
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if err := unix.Capget(&header, &data[0]); err != nil {
+		log.Printf("gpu PMU: read capabilities: %v", err)
+		return false
+	}
+	if !markPerfmonEffective(&data) {
+		return false
+	}
+	if err := unix.Capset(&header, &data[0]); err != nil {
+		log.Printf("gpu PMU: enable PERFMON: %v", err)
+		return false
+	}
+	return true
+}
+
+// markPerfmonEffective prepares a capability update when PERFMON is
+// permitted and still needs to be enabled.
+func markPerfmonEffective(data *[2]unix.CapUserData) bool {
+	const perfmonWord = unix.CAP_PERFMON / 32
+	const perfmonBit = 1 << (unix.CAP_PERFMON % 32)
+	caps := &data[perfmonWord]
+	if caps.Permitted&perfmonBit == 0 || caps.Effective&perfmonBit != 0 {
+		return false
+	}
+	caps.Effective |= perfmonBit
+	return true
+}
+
+func openPMUEvents(devs []string) (*pmuReader, error) {
 	var fds []int
 	var nms []string
 	for _, dev := range devs {
